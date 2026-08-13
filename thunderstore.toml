@@ -1,0 +1,44 @@
+# This file is used by the Thunderstore CLI to build and publish your mod to Thunderstore. https://github.com/thunderstore-io/thunderstore-cli
+
+[config]
+schemaVersion = "0.0.1"
+
+[package]
+namespace = "art0007i"
+name = "LocalStuff"
+description = "WARNING: I made this mod for myself, and so if anything goes wrong it's not my fault. Allows you to make different things such as dashboard, keyboard etc. stored locally instead of in the cloud."
+websiteUrl = "https://github.com/art0007i/LocalStuff"
+containsNsfwContent = false
+
+[package.dependencies] 
+ResoniteModding-BepisLoader = "1.6.0"
+ResoniteModding-BepisResoniteWrapper = "1.0.2"
+ResoniteModding-BepisModSettings = "1.6.4"
+
+[build]
+icon = "./icon.png"
+readme = "./README.md"
+outdir = "./build"
+
+[[build.copy]]
+source = "./Plugin/bin/Release/LocalStuff.dll"
+target = "plugins/LocalStuff/"
+
+[[build.copy]]
+source = "./Plugin/bin/Release/LocalStuff.pdb"
+target = "plugins/LocalStuff/"
+
+[[build.copy]]
+source = "./CHANGELOG.md"
+target = "/"
+
+[[build.copy]]
+source = "./LICENSE"
+target = "/"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = ["resonite"]
+
+[publish.categories]
+resonite = [ "mods" ] # TODO: Change this to your mod's categories, see https://thunderstore.io/api/experimental/community/resonite/category/ for a list of available categories

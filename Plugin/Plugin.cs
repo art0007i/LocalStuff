@@ -1,55 +1,65 @@
-using HarmonyLib;
-using ResoniteModLoader;
-using FrooxEngine;
-using System.Threading.Tasks;
-using System.IO;
-using Elements.Core;
-using System.Reflection;
-using SkyFrost.Base;
-using System;
+﻿using System.Reflection;
 using System.Reflection.Emit;
-using System.Collections.Generic;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using BepInEx.NET.Common;
+using BepInExResoniteShim;
+using BepisModSettings.ConfigAttributes;
+using Elements.Core;
+using FrooxEngine;
+using HarmonyLib;
+using SkyFrost.Base;
 
 namespace LocalStuff;
 
-public partial class LocalStuff : ResoniteMod
+[ResonitePlugin(PluginMetadata.GUID, PluginMetadata.NAME, PluginMetadata.VERSION, PluginMetadata.AUTHORS, PluginMetadata.REPOSITORY_URL)]
+[BepInDependency(BepInExResoniteShim.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
+[BepInDependency(BepisResoniteWrapper.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
+[BepInDependency(BepisModSettings.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
+public class Plugin : BasePlugin
 {
-    public override string Name => "LocalStuff";
-    public override string Author => "art0007i";
-    public override string Version => "1.0.0";
-    public override string Link => "https://github.com/art0007i/LocalStuff/";
-    static ModConfiguration config;
-
-    [AutoRegisterConfigKey]
-    public static ModConfigurationKey<bool> KEY_BLOCK_WORKSPACE_SAVE = new("block_workspace_save", "Prevents saving of the dashboard and facet anchors", () => true);
+#nullable disable
+    internal static new ManualLogSource Log;
+    internal static ConfigEntry<bool> BlockWorkspaceSave;
+    static DynamicMethod reentrantMethod;
+#nullable enable
 
     public static string ModDir => Path.Combine(Engine.Current.LocalDB.PermanentPath, "LocalStuff");
     public static string WorkspaceDir => Path.Combine(ModDir, "Workspaces");
     public static string EntityDir => Path.Combine(ModDir, "Entities");
 
-    static DynamicMethod reentrantMethod;
-
-    public override void OnEngineInit()
+    public override void Load()
     {
-        config = GetConfiguration();
-        Harmony harmony = new Harmony("me.art0007i.LocalStuff");
+        Log = base.Log;
 
+        BlockWorkspaceSave = Config.Bind("General", "BlockWorkspaceSave", true,
+            "Prevents saving of the dashboard and facet anchors.");
+        Config.Bind<dummy>("Workspaces", "Workspaces", default,
+            new ConfigDescription("", null,
+                new CustomDataFeed(ModSettings.EnumerateWorskpaceDataFeed)
+            )
+        );
+        Config.Bind<dummy>("Entity Interfaces", "Entity Interfaces", default,
+            new ConfigDescription("", null,
+                new CustomDataFeed(ModSettings.EnumerateEntityInterfaceDataFeed)
+            )
+        );
+        
         LocalEntityPatch.SpawnEntityFromFavorite = AccessTools.Method(typeof(EntityHelper), "SpawnEntityFromFavorite");
         LocalEntityPatch.SpawnPlatformEntity = AccessTools.Method(typeof(EntityHelper), "SpawnPlatformEntity");
         LocalEntityPatch.SpawnUniverseEntity = AccessTools.Method(typeof(EntityHelper), "SpawnUniverseEntity");
 
-        reentrantMethod = (DynamicMethod)harmony.Patch(LocalEntityPatch.TargetMethod());
-        harmony.PatchAll();
+        reentrantMethod = (DynamicMethod)HarmonyInstance.Patch(LocalEntityPatch.TargetMethod());
+        HarmonyInstance.PatchAll();
 
-        Engine.Current.OnReady += () =>
+        BepisResoniteWrapper.ResoniteHooks.OnEngineReady += () =>
         {
-
             if (!Directory.Exists(ModDir)) Directory.CreateDirectory(ModDir);
             if (!Directory.Exists(WorkspaceDir)) Directory.CreateDirectory(WorkspaceDir);
             if (!Directory.Exists(EntityDir)) Directory.CreateDirectory(EntityDir);
         };
     }
-
 
     [HarmonyPatch(typeof(Workspace), nameof(Workspace.SaveChanges))]
     class DisableAutosavePatch
@@ -57,7 +67,7 @@ public partial class LocalStuff : ResoniteMod
         public static bool Prefix(ref Task __result)
         {
             __result = Task.CompletedTask;
-            return !config.GetValue(KEY_BLOCK_WORKSPACE_SAVE);
+            return !BlockWorkspaceSave.Value;
         }
     }
 
@@ -96,7 +106,7 @@ public partial class LocalStuff : ResoniteMod
                 DataTreeDictionary node = DataTreeConverter.LoadAuto(stream);
                 await default(ToWorld);
                 // why this guy need a record xd
-                __instance.Slot.LoadObject(node, null);
+                __instance.Slot.LoadObject(node, null!);
 
                 // og func does this i guess
                 traverse.Field("_currentPath").SetValue(path);
@@ -116,6 +126,62 @@ public partial class LocalStuff : ResoniteMod
         return Path.Combine(EntityDir, entity.ToString() + ".bin");
     }
 
+    public static void SaveWorkspaceLocally(Workspace space, Action onDone)
+    {
+        space.StartGlobalTask(async delegate
+        {
+            var filePath = GetWorkspaceFilePath(space.WorkspacePath.Value);
+            
+            var persistent = space.Persistent;
+            space.Persistent = false;
+            var graph = space.Slot.SaveObject(DependencyHandling.CollectAssets);
+            space.Persistent = persistent;
+            await default(ToBackground);
+            await using var f = File.OpenWrite(filePath);
+            DataTreeConverter.ToBRSON(graph.Root, f);
+            await default(ToWorld);
+            onDone();
+        });
+    }
+    
+    public static void SaveFavoriteEntityLocally(FavoriteEntity entity, Action onDone)
+    {
+        Userspace.UserspaceWorld.RootSlot.StartGlobalTask(async delegate
+        {
+            var filePath = GetEntityFilePath(entity);
+            
+            var uri = Engine.Current.Cloud.Profile.GetCurrentFavorite(entity);
+            if (uri == null) return;
+            await default(ToBackground);
+            Record? record = null;
+            if (uri != null && uri.Scheme == Engine.Current.Cloud.Platform.RecordScheme)
+            {
+                CloudResult<Record> cloudResult = await Engine.Current.Cloud.Records.GetRecordCached<SkyFrost.Base.Record>(uri).ConfigureAwait(continueOnCapturedContext: false);
+                if (cloudResult.IsError)
+                {
+                    return;
+                }
+                record = cloudResult.Entity;
+            }
+            if (record != null)
+            {
+                uri = new Uri(record.AssetURI);
+            }
+            string text = await Engine.Current.AssetManager.GatherAssetFile(uri, 0f);
+            if (text == null || !File.Exists(text))
+            {
+                return;
+            }
+            // not using File.Copy because those files are hidden. yes it's a waste of ram but also it's only a few kb
+            File.WriteAllBytes(filePath, File.ReadAllBytes(text));
+
+            await default(ToWorld);
+            onDone();
+        });
+    }
+    
+    
+
     [HarmonyPatch]
     class LocalEntityPatch
     {
@@ -124,14 +190,21 @@ public partial class LocalStuff : ResoniteMod
             && mi.ContainsGenericParameters
             && mi.GetGenericArguments().Length == 1).MakeGenericMethod(typeof(Component));
 
-        static readonly Dictionary<FavoriteEntity, Type> _favoriteEntityTypes = new Dictionary<FavoriteEntity, Type>()
+        static readonly Dictionary<FavoriteEntity, Type> _favoriteEntityTypes = new()
         {
             { FavoriteEntity.ColorDialog, typeof(ColorDialogInterface) } // this is the only edgecase, but in case there is more I am ready!
         };
 
         public static bool Prefix(ref Task __result, Slot slot, FavoriteEntity favorite, Delegate fallback)
         {
-            var param = fallback != null ? fallback.GetType().GetGenericArguments()[1] : _favoriteEntityTypes[favorite];
+            var param = fallback?.GetType().GetGenericArguments()[1];
+            if (param == null)
+                _favoriteEntityTypes.TryGetValue(favorite, out param);
+            if (param == null)
+            {
+                Log.LogError($"Could not determine favorite entity type for {favorite}. This should be reported to the mod author.");
+                throw new Exception("param cannot be null");
+            }
             var filePath = GetEntityFilePath(favorite);
             var exist = File.Exists(filePath);
             var func = exist ? "SpawnEntityPatched" : "SpawnEntity";
