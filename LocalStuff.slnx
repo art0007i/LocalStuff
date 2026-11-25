@@ -1,3 +1,4 @@
 ﻿<Solution>
   <Project Path="Plugin/LocalStuff.csproj" />
+  <Project Path="Patcher/LocalStuffPatcher.csproj" />
 </Solution>

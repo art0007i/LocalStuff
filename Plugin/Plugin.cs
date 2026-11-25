@@ -13,7 +13,8 @@ using SkyFrost.Base;
 
 namespace LocalStuff;
 
-[ResonitePlugin(PluginMetadata.GUID, PluginMetadata.NAME, PluginMetadata.VERSION, PluginMetadata.AUTHORS, PluginMetadata.REPOSITORY_URL)]
+[ResonitePlugin(PluginMetadata.GUID, PluginMetadata.NAME, PluginMetadata.VERSION, PluginMetadata.AUTHORS,
+    PluginMetadata.REPOSITORY_URL)]
 [BepInDependency(BepInExResoniteShim.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
 [BepInDependency(BepisResoniteWrapper.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
 [BepInDependency(BepisModSettings.PluginMetadata.GUID, BepInDependency.DependencyFlags.HardDependency)]
@@ -22,7 +23,6 @@ public class Plugin : BasePlugin
 #nullable disable
     internal static new ManualLogSource Log;
     internal static ConfigEntry<bool> BlockWorkspaceSave;
-    static DynamicMethod reentrantMethod;
 #nullable enable
 
     public static string ModDir => Path.Combine(Engine.Current.LocalDB.PermanentPath, "LocalStuff");
@@ -45,12 +45,7 @@ public class Plugin : BasePlugin
                 new CustomDataFeed(ModSettings.EnumerateEntityInterfaceDataFeed)
             )
         );
-        
-        LocalEntityPatch.SpawnEntityFromFavorite = AccessTools.Method(typeof(EntityHelper), "SpawnEntityFromFavorite");
-        LocalEntityPatch.SpawnPlatformEntity = AccessTools.Method(typeof(EntityHelper), "SpawnPlatformEntity");
-        LocalEntityPatch.SpawnUniverseEntity = AccessTools.Method(typeof(EntityHelper), "SpawnUniverseEntity");
 
-        reentrantMethod = (DynamicMethod)HarmonyInstance.Patch(LocalEntityPatch.TargetMethod());
         HarmonyInstance.PatchAll();
 
         BepisResoniteWrapper.ResoniteHooks.OnEngineReady += () =>
@@ -75,6 +70,7 @@ public class Plugin : BasePlugin
     {
         return Path.Combine(WorkspaceDir, workspacePath.Replace('/', '_') + ".bin");
     }
+
     [HarmonyPatch(typeof(Workspace), "OnChanges")]
     class LocalWorkspacePatch
     {
@@ -86,9 +82,11 @@ public class Plugin : BasePlugin
 
             var traverse = Traverse.Create(__instance);
 
-            if (__instance.World != Userspace.UserspaceWorld || __instance.User.Target != __instance.LocalUser || __instance.IsLoadingWorkspace || __instance.SuspendUpdates.Value) return false;
+            if (__instance.World != Userspace.UserspaceWorld || __instance.User.Target != __instance.LocalUser ||
+                __instance.IsLoadingWorkspace || __instance.SuspendUpdates.Value) return false;
             // If the user id changes don't reload the dashboard, but update this value because there is something with instrumenting facets that waits for this to happen
-            if (!string.IsNullOrEmpty(__instance.CurrentWorkspacePath) && __instance.CurrentWorkspaceOwnerId != __instance.Cloud.CurrentUserID)
+            if (!string.IsNullOrEmpty(__instance.CurrentWorkspacePath) &&
+                __instance.CurrentWorkspaceOwnerId != __instance.Cloud.CurrentUserID)
             {
                 traverse.Field("_currentOwnerId").SetValue(__instance.Cloud.CurrentUserID);
             }
@@ -131,7 +129,7 @@ public class Plugin : BasePlugin
         space.StartGlobalTask(async delegate
         {
             var filePath = GetWorkspaceFilePath(space.WorkspacePath.Value);
-            
+
             var persistent = space.Persistent;
             space.Persistent = false;
             var graph = space.Slot.SaveObject(DependencyHandling.CollectAssets);
@@ -143,35 +141,40 @@ public class Plugin : BasePlugin
             onDone();
         });
     }
-    
+
     public static void SaveFavoriteEntityLocally(FavoriteEntity entity, Action onDone)
     {
         Userspace.UserspaceWorld.RootSlot.StartGlobalTask(async delegate
         {
             var filePath = GetEntityFilePath(entity);
-            
+
             var uri = Engine.Current.Cloud.Profile.GetCurrentFavorite(entity);
             if (uri == null) return;
             await default(ToBackground);
             Record? record = null;
             if (uri != null && uri.Scheme == Engine.Current.Cloud.Platform.RecordScheme)
             {
-                CloudResult<Record> cloudResult = await Engine.Current.Cloud.Records.GetRecordCached<SkyFrost.Base.Record>(uri).ConfigureAwait(continueOnCapturedContext: false);
+                CloudResult<Record> cloudResult = await Engine.Current.Cloud.Records
+                    .GetRecordCached<SkyFrost.Base.Record>(uri).ConfigureAwait(continueOnCapturedContext: false);
                 if (cloudResult.IsError)
                 {
                     return;
                 }
+
                 record = cloudResult.Entity;
             }
+
             if (record != null)
             {
                 uri = new Uri(record.AssetURI);
             }
+
             string text = await Engine.Current.AssetManager.GatherAssetFile(uri, 0f);
             if (text == null || !File.Exists(text))
             {
                 return;
             }
+
             // not using File.Copy because those files are hidden. yes it's a waste of ram but also it's only a few kb
             File.WriteAllBytes(filePath, File.ReadAllBytes(text));
 
@@ -181,41 +184,24 @@ public class Plugin : BasePlugin
     }
     
     
-
-    [HarmonyPatch]
+    
+    // SIG async Task<object> EntityHelper.LocalStuff_SpawnEntityPatch(Slot slot, FavoriteEntity favorite, Delegate fallback, Type type)
+    [HarmonyPatch(typeof(EntityHelper), "LocalStuff_SpawnEntityPatch")]
     class LocalEntityPatch
     {
-        public static MethodInfo TargetMethod() => AccessTools.FirstMethod(typeof(EntityHelper),
-            mi => mi.Name == nameof(EntityHelper.SpawnEntity)
-            && mi.ContainsGenericParameters
-            && mi.GetGenericArguments().Length == 1).MakeGenericMethod(typeof(Component));
-
-        static readonly Dictionary<FavoriteEntity, Type> _favoriteEntityTypes = new()
+        public static bool Prefix(ref Task<object> __result, Slot slot, FavoriteEntity favorite, Delegate fallback, Type type)
         {
-            { FavoriteEntity.ColorDialog, typeof(ColorDialogInterface) } // this is the only edgecase, but in case there is more I am ready!
-        };
-
-        public static bool Prefix(ref Task __result, Slot slot, FavoriteEntity favorite, Delegate fallback)
-        {
-            var param = fallback?.GetType().GetGenericArguments()[1];
-            if (param == null)
-                _favoriteEntityTypes.TryGetValue(favorite, out param);
-            if (param == null)
-            {
-                Log.LogError($"Could not determine favorite entity type for {favorite}. This should be reported to the mod author.");
-                throw new Exception("param cannot be null");
-            }
             var filePath = GetEntityFilePath(favorite);
             var exist = File.Exists(filePath);
-            var func = exist ? "SpawnEntityPatched" : "SpawnEntity";
-                                                                                                                                 // Cursed ternary :)
-            __result = (Task)typeof(LocalEntityPatch).GetMethod(func).MakeGenericMethod(param).Invoke(null, new object[] { slot, exist ? filePath : favorite, fallback });
-
+            if (!exist)
+            {
+                return true;
+            }
+            __result = (Task<object>)typeof(LocalEntityPatch).GetMethod(nameof(SpawnEntityPatched))!.MakeGenericMethod(type).Invoke(null, [slot, filePath, fallback])!;
             return false;
         }
-
-
-        public static async Task<T> SpawnEntityPatched<T>(Slot slot, string filePath, Delegate _fallback) where T : class
+        
+        public static async Task<object> SpawnEntityPatched<T>(Slot slot, string filePath, Delegate _fallback) where T : class
         {
             await default(ToBackground);
             using FileStream stream = File.OpenRead(filePath);
@@ -237,61 +223,5 @@ public class Plugin : BasePlugin
 
             return comp;
         }
-
-        #region COPYPASTED DECOMP
-        static EntitySpawner<I> MkDelegate<I>(MethodInfo mi)
-        {
-            return AccessTools.MethodDelegate<EntitySpawner<I>>(mi.MakeGenericMethod(typeof(I)));
-        }
-        // method stubs
-        internal static MethodInfo SpawnUniverseEntity;
-        internal static MethodInfo SpawnPlatformEntity;
-        internal static MethodInfo SpawnEntityFromFavorite;
-        private delegate Task<I> EntitySpawner<I>(Slot slot, FavoriteEntity favorite);
-        public static async Task<I> SpawnEntity<I>(Slot slot, FavoriteEntity favorite, Func<Slot, I> fallback) where I : class
-        {
-            _ = slot.Engine;
-            I val = null;
-            EntityInterfacePreference universeEntityPreference = Engine.Config.UniverseEntityPreference;
-            EntitySpawner<I>[] array = null;
-            if (slot.Engine.InUniverse)
-            {
-                switch (universeEntityPreference)
-                {
-                    case EntityInterfacePreference.UniverseOnly:
-                        array = new EntitySpawner<I>[2] { MkDelegate<I>(SpawnUniverseEntity), MkDelegate<I>(SpawnPlatformEntity) };
-                        break;
-                    case EntityInterfacePreference.UniversePreferred:
-                        array = new EntitySpawner<I>[3] { MkDelegate<I>(SpawnUniverseEntity), MkDelegate<I>(SpawnEntityFromFavorite), MkDelegate<I>(SpawnPlatformEntity) };
-                        break;
-                    case EntityInterfacePreference.UserPreferred:
-                        array = new EntitySpawner<I>[3] { MkDelegate<I>(SpawnEntityFromFavorite), MkDelegate<I>(SpawnUniverseEntity), MkDelegate<I>(SpawnPlatformEntity) };
-                        break;
-                }
-            }
-            if (!slot.Engine.InUniverse || array == null)
-            {
-                array = new EntitySpawner<I>[2] { MkDelegate<I>(SpawnEntityFromFavorite), MkDelegate<I>(SpawnPlatformEntity) };
-            }
-            EntitySpawner<I>[] array2 = array;
-            for (int i = 0; i < array2.Length; i++)
-            {
-                val = await array2[i](slot, favorite);
-                if (val != null)
-                {
-                    break;
-                }
-            }
-            if (val == null)
-            {
-                val = fallback(slot);
-            }
-            if (val is EntityInterface entityInterface)
-            {
-                entityInterface.MarkInstance();
-            }
-            return val;
-        }
-        #endregion
     }
 }

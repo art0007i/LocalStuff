@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Authors>art0007i</Authors>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RepositoryUrl>https://github.com/art0007i/LocalStuff</RepositoryUrl>
     <PackageId>art0007i.LocalStuff</PackageId>
     <Product>LocalStuff</Product>
@@ -22,6 +22,8 @@
     <PluginsDir>$(GamePath)BepInEx/plugins/</PluginsDir>
     <PluginTargetDir>$(PluginsDir)$(Authors)-$(AssemblyName)/$(AssemblyName)/</PluginTargetDir>
     <CopyToPlugins>true</CopyToPlugins>
+
+    <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 
   <!-- Modding dependencies -->
