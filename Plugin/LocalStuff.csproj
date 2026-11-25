@@ -29,7 +29,7 @@
   <!-- Modding dependencies -->
   <ItemGroup>
     <PackageReference Include="BepInEx.ResonitePluginInfoProps" Version="3.*" />
-    <PackageReference Include="ResoniteModding.BepInExResoniteShim" Version="0.9.*" />
+    <PackageReference Include="ResoniteModding.BepInExResoniteShim" Version="0.*" />
     <PackageReference Include="ResoniteModding.BepisResoniteWrapper" Version="1.*" />
     <PackageReference Include="ResoniteModding.BepisModSettings" Version="1.*" />
   </ItemGroup>

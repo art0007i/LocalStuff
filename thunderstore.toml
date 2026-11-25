@@ -11,9 +11,9 @@ websiteUrl = "https://github.com/art0007i/LocalStuff"
 containsNsfwContent = false
 
 [package.dependencies] 
-ResoniteModding-BepisLoader = "1.6.0"
-ResoniteModding-BepisResoniteWrapper = "1.0.2"
-ResoniteModding-BepisModSettings = "1.6.4"
+ResoniteModding-BepisLoader = "1.8.0"
+ResoniteModding-BepisResoniteWrapper = "1.1.0"
+ResoniteModding-BepisModSettings = "1.7.0"
 
 [build]
 icon = "./icon.png"
@@ -27,6 +27,14 @@ target = "plugins/LocalStuff/"
 [[build.copy]]
 source = "./Plugin/bin/Release/LocalStuff.pdb"
 target = "plugins/LocalStuff/"
+
+[[build.copy]]
+source = "./Patcher/bin/Release/LocalStuffPatcher.dll"
+target = "patchers/LocalStuff/"
+
+[[build.copy]]
+source = "./Patcher/bin/Release/LocalStuffPatcher.pdb"
+target = "patchers/LocalStuff/"
 
 [[build.copy]]
 source = "./CHANGELOG.md"
